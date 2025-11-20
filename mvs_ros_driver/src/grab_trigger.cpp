@@ -27,7 +27,7 @@ struct time_stamp {
 time_stamp *pointt;
 
 enum PixelFormat : unsigned int {
-  RGB8 = 0x02180014,
+  BGR8 = 0x02180015,
   BayerRG8 = 0x01080009,
   BayerRG12Packed = 0x010C002B,
   BayerGB12Packed = 0x010C002C,
@@ -39,7 +39,7 @@ bool is_undistorted = true;
 std::atomic<bool> exit_flag{false};
 int width, height;
 image_transport::Publisher pub;
-std::vector<PixelFormat> PIXEL_FORMAT = { RGB8, BayerRG8, BayerRG12Packed, BayerGB12Packed, BayerGB8, BayerBG8 };
+std::vector<PixelFormat> PIXEL_FORMAT = { BGR8, BayerRG8, BayerRG12Packed, BayerGB12Packed, BayerGB8, BayerBG8 };
 /*
 HiK -> OpenCV -> ConversionCode:
   BG -> BGGR = RG -> 
@@ -48,18 +48,19 @@ HiK -> OpenCV -> ConversionCode:
   RG -> RGGB = BG
 */
 std::vector<cv::ColorConversionCodes> CV_COLOR_CONVERSION_CODE = { 
-  static_cast<cv::ColorConversionCodes>(65535), // RGB
-  cv::COLOR_BayerBG2RGB, // RG8
+  static_cast<cv::ColorConversionCodes>(65535), // BGR
+  cv::COLOR_BayerBG2BGR, // RG8
   static_cast<cv::ColorConversionCodes>(65535), // RG12Packed
   static_cast<cv::ColorConversionCodes>(65535), // GB12Packed
-  cv::COLOR_BayerGR2RGB, // GB8
-  cv::COLOR_BayerRG2RGB // BG8
+  cv::COLOR_BayerGR2BGR, // GB8
+  cv::COLOR_BayerRG2BGR // BG8
 };
 std::string ExposureAutoStr[3] = {"Off", "Once", "Continues"};
 std::string GammaSlectorStr[3] = {"User", "sRGB", "Off"};
 std::string GainAutoStr[3] = {"Off", "Once", "Continues"};
 float image_scale = 0.0;
 int trigger_enable = 1;
+int publish_step = 1;
 
 cv::ColorConversionCodes cv_color_conversion_code;
 
@@ -120,7 +121,9 @@ void setParams(void *handle, const std::string &params_file) {
     exit(-1);
   }
   image_scale = Params["image_scale"];   
-  if (image_scale < 0.1) image_scale = 1;
+  if (image_scale <= 0.01) image_scale = 1;
+  publish_step = Params["publish_step"];
+  if (publish_step <= 0) publish_step = 1;
   int ExposureTimeLower = Params["AutoExposureTimeLower"];
   int ExposureTimeUpper = Params["AutoExposureTimeUpper"];
   int ExposureTime = Params["ExposureTime"];
@@ -234,7 +237,10 @@ void SetupSignalHandler() {
 static void *BagWriterThread(void *args) {
   std::unique_ptr<BagThreadParams> param_ptr(static_cast<BagThreadParams *>(args));
 
-  auto bag_file_path = param_ptr->bag_file_path + "_" + param_ptr->thread_name + "_" + param_ptr->timestamp + ".bag";
+  auto bag_file_path = param_ptr->bag_file_path;
+  if (bag_file_path != "/dev/null") {
+    bag_file_path += "_" + param_ptr->thread_name + "_" + param_ptr->timestamp + ".bag";
+  }
   std::cout << "bag_file_path=" << bag_file_path << std::endl;
 
   rosbag::Bag bag;
@@ -246,6 +252,8 @@ static void *BagWriterThread(void *args) {
   }
 
   // size_t image_queue_size = 0;
+
+  sensor_msgs::CompressedImagePtr msg_origin = boost::make_shared<sensor_msgs::CompressedImage>();
 
   for (;;) {
     ImageDataPtr image_data_ptr;
@@ -263,9 +271,12 @@ static void *BagWriterThread(void *args) {
       // image_queue_size = image_queue.size();
     }
 
-    sensor_msgs::CompressedImagePtr msg_origin = cv_bridge::CvImage(std_msgs::Header(), "rgb8", image_data_ptr->image).toCompressedImageMsg(cv_bridge::JPEG);
+    cv::imencode(".jpeg", image_data_ptr->image, msg_origin->data);
+
+    // sensor_msgs::CompressedImagePtr msg_origin = cv_bridge::CvImage(std_msgs::Header(), "rgb8", image_data_ptr->image).toCompressedImageMsg(cv_bridge::JPEG);
     msg_origin->header.seq = image_data_ptr->seq;
     msg_origin->header.stamp = image_data_ptr->rcv_time;
+    msg_origin->format = "jpeg";
     bag.write(topic, image_data_ptr->pub_time, msg_origin);
 
     // std::cout << "Compressed 1 image, image_queue.size()=" << image_queue_size << std::endl;
@@ -302,16 +313,27 @@ static void *WorkThread(void *pUser) {
 
   int n_images = 0;
   auto started_at = ros::Time::now();
+  ros::Time frame_processing_total_time = ros::Time(0, 0);
+  // ros::Time get_one_frame_total_time = ros::Time(0, 0);
+  // ros::Time read_timestamp_total_time = ros::Time(0, 0);
+  // ros::Time bayer2rgb_total_time = ros::Time(0, 0);
+  // ros::Time resize_total_time = ros::Time(0, 0);
+  // ros::Time encode_total_time = ros::Time(0, 0);
+  // ros::Time publish_total_time = ros::Time(0, 0);
 
   uint32_t image_seq = 0;
   size_t image_queue_size = 0;
 
   while (!exit_flag && ros::ok()) {
+    // auto get_one_frame_started_at = ros::Time::now();
     nRet = MV_CC_GetOneFrameTimeout(pUser, pData, stParam.nCurValue * 3, &stImageInfo, 1000);
     if (nRet == MV_OK) {
+      auto frame_gotten_at = ros::Time::now();
+      // get_one_frame_total_time += ros::Time::now() - get_one_frame_started_at;
 
       n_images += 1;
       
+      // auto read_timestamp_started_at = ros::Time::now();
       ros::Time rcv_time;
       if(trigger_enable && pointt != MAP_FAILED && pointt->low != 0)
       {
@@ -324,6 +346,7 @@ static void *WorkThread(void *pUser) {
       {
         rcv_time = ros::Time::now();
       }
+      // read_timestamp_total_time += ros::Time::now() - read_timestamp_started_at;
      
       // std::string debug_msg;
       // debug_msg = "GetOneFrame,nFrameNum[" +
@@ -346,15 +369,20 @@ static void *WorkThread(void *pUser) {
       //   continue;
       // }
 
+      // auto bayer2rgb_started_at = ros::Time::now();
       cv::Mat originImage;
-      if (stImageInfo.enPixelType == PixelType_Gvsp_RGB8_Packed) {
-        originImage = cv::Mat(stImageInfo.nHeight, stImageInfo.nWidth, CV_8UC3, pData).clone();
+      if (stImageInfo.enPixelType == PixelType_Gvsp_BGR8_Packed) {
+        originImage = cv::Mat(stImageInfo.nHeight, stImageInfo.nWidth, CV_8UC3, pData);
+        if (bag_enabled) {
+          originImage = originImage.clone();
+        }
       } else {
         cv::Mat bayerImage;
         bayerImage = cv::Mat(stImageInfo.nHeight, stImageInfo.nWidth, CV_8UC1, pData);
 
         cv::demosaicing(bayerImage, originImage, cv_color_conversion_code, 0);
       }
+      // bayer2rgb_total_time += ros::Time::now() - bayer2rgb_started_at;
 
       if (bag_enabled) {
       {
@@ -362,7 +390,8 @@ static void *WorkThread(void *pUser) {
             originImage,
             image_seq++,
             rcv_time,
-            ros::Time::now()
+            // ros::Time::now()
+            frame_gotten_at
           });
 
           std::lock_guard<std::mutex> lk(image_queue_mtx);
@@ -373,20 +402,47 @@ static void *WorkThread(void *pUser) {
         image_queue_cv.notify_one();
       }
 
-      cv::Mat resizedImage;
-      if (image_scale > 0.0) {
-        cv::resize(originImage, resizedImage, cv::Size(originImage.cols * image_scale, originImage.rows * image_scale), cv::INTER_LINEAR);
-      } else {
-        printf("Invalid image_scale: %f. Skipping resize.\n", image_scale);
+      if (image_seq % publish_step == 0) {
+        // auto resize_started_at = ros::Time::now();
+        cv::Mat resizedImage;
+        if (image_scale > 0.0) {
+          cv::resize(originImage, resizedImage, cv::Size(originImage.cols * image_scale, originImage.rows * image_scale), cv::INTER_LINEAR);
+        } else {
+          printf("Invalid image_scale: %f. Skipping resize.\n", image_scale);
+        }
+        // resize_total_time += ros::Time::now() - resize_started_at;
+
+        // auto encode_started_at = ros::Time::now();
+        sensor_msgs::ImagePtr msg = cv_bridge::CvImage(std_msgs::Header(), "bgr8", resizedImage).toImageMsg();
+        msg->header.stamp = rcv_time;
+        // encode_total_time += ros::Time::now() - encode_started_at;
+
+        // auto publish_started_at = ros::Time::now();
+        pub.publish(msg);
+        // publish_total_time += ros::Time::now() - publish_started_at;
       }
 
-      sensor_msgs::ImagePtr msg = cv_bridge::CvImage(std_msgs::Header(), "rgb8", resizedImage).toImageMsg();
-      msg->header.stamp = rcv_time;
-      pub.publish(msg);
+      frame_processing_total_time += ros::Time::now() - frame_gotten_at;
 
       if (n_images > 50) {
         auto time_comsuption = ros::Time::now() - started_at;
-        printf("FPS: %f, image_queue.size()=%ld\n", n_images / time_comsuption.toSec(), image_queue_size);
+        printf("FPS: %.2f, processing: %.2fms, image_queue.size()=%ld\n", n_images / time_comsuption.toSec(), frame_processing_total_time.toSec() / n_images * 1000, image_queue_size);
+        frame_processing_total_time = ros::Time(0, 0);
+
+        // printf("get_one_frame=%f, read_timestamp=%f, bayer2rgb=%f, resize=%f, encode=%f, publish=%f\n",
+        // get_one_frame_total_time.toSec() / n_images * 1000,
+        // read_timestamp_total_time.toSec() / n_images * 1000,
+        // bayer2rgb_total_time.toSec() / n_images * 1000,
+        // resize_total_time.toSec() / n_images * 1000,
+        // encode_total_time.toSec() / n_images * 1000,
+        // publish_total_time.toSec() / n_images * 1000);
+
+        // get_one_frame_total_time = ros::Time(0, 0);
+        // read_timestamp_total_time = ros::Time(0, 0);
+        // bayer2rgb_total_time = ros::Time(0, 0);
+        // resize_total_time = ros::Time(0, 0);
+        // encode_total_time = ros::Time(0, 0);
+        // publish_total_time = ros::Time(0, 0);
         
         n_images = 0;
         started_at = ros::Time::now();
@@ -601,10 +657,12 @@ int main(int argc, char **argv) {
     return -1;
   }
 
-  const uint32_t n_bag_threads = 2;
+  const uint32_t n_bag_threads = 4;
   std::vector<pthread_t> bag_threads;
   bag_enabled = bag_file_path.length() > 0;
   std::string bag_timestamp = std::to_string(static_cast<int>(ros::Time::now().toSec()));
+
+  std::cout << "image_scale=" << image_scale << ", publish_step=" << publish_step << std::endl;
 
   if (bag_enabled) {
     if (bag_file_path.length() >= 4 && bag_file_path.substr(bag_file_path.length() - 4, 4) == ".bag") {
