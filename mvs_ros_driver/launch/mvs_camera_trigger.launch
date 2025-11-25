@@ -1,4 +1,7 @@
 <launch>
+	<arg name="bag" default="" />
+	<param name="/mvs/bag" value="$(arg bag)" />
+
   <node 
     pkg="mvs_ros_driver"
     type="grabImgWithTrigger"
@@ -7,7 +10,7 @@
     respawn="true"
     output="screen"
   />
-  
+
  <node 
     pkg="rviz"
     type="rviz"

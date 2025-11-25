@@ -464,6 +464,14 @@ static void *WorkThread(void *pUser) {
   return 0;
 }
 
+std::string remove_slash_from_str(const std::string &str) {
+  std::string modified_str = str;
+  const auto str_end = std::remove(modified_str.begin(), modified_str.end(), '/');
+  modified_str.erase(str_end, modified_str.end());
+
+  return modified_str;
+}
+
 int main(int argc, char **argv) {
 
   ros::init(argc, argv, "mvs_trigger");
@@ -471,9 +479,24 @@ int main(int argc, char **argv) {
   ros::NodeHandle nh;
 
   std::string node_name = ros::this_node::getName();
+  std::cout << "node_name=" << node_name << std::endl;
   std::string bag_file_path;
-  nh.getParam("/" + node_name + "/bag", bag_file_path);
-  std::cout << "bag_file_path=" << bag_file_path << std::endl;
+  nh.getParam("/mvs/bag", bag_file_path);
+  bag_enabled = bag_file_path.length() > 0;
+  if (bag_enabled) {
+    std::cout << "bag_file_path=" << bag_file_path << std::endl;
+    if (bag_file_path.length() >= 4 && bag_file_path.substr(bag_file_path.length() - 4, 4) == ".bag") {
+      bag_file_path = bag_file_path.substr(0, bag_file_path.length() - 4);
+    }
+    if (bag_file_path != "/dev/null") {
+      bag_file_path = bag_file_path + "_" + remove_slash_from_str(node_name);
+    }
+    std::cout << "basic_bag_file_path=" << bag_file_path << std::endl;
+
+    if (bag_file_path[0] == '~') {
+      bag_file_path = getenv("HOME") + bag_file_path.substr(1);
+    }
+  }
 
   image_transport::ImageTransport it(nh);
   int nRet = MV_OK;
@@ -659,21 +682,11 @@ int main(int argc, char **argv) {
 
   const uint32_t n_bag_threads = 4;
   std::vector<pthread_t> bag_threads;
-  bag_enabled = bag_file_path.length() > 0;
   std::string bag_timestamp = std::to_string(static_cast<int>(ros::Time::now().toSec()));
 
   std::cout << "image_scale=" << image_scale << ", publish_step=" << publish_step << std::endl;
 
   if (bag_enabled) {
-    if (bag_file_path.length() >= 4 && bag_file_path.substr(bag_file_path.length() - 4, 4) == ".bag") {
-      bag_file_path = bag_file_path.substr(0, bag_file_path.length() - 4);
-      std::cout << "basic_bag_file_path=" << bag_file_path << std::endl;
-    }
-
-    if (bag_file_path[0] == '~') {
-      bag_file_path = getenv("HOME") + bag_file_path.substr(1);
-    }
-
     for (int i = 0; i < n_bag_threads; ++i) {
       std::ostringstream oss;
       oss << std::setw(2) << std::setfill('0') << i + 1;
