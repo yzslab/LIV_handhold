@@ -60,6 +60,7 @@ std::string GammaSlectorStr[3] = {"User", "sRGB", "Off"};
 std::string GainAutoStr[3] = {"Off", "Once", "Continues"};
 float image_scale = 0.0;
 int trigger_enable = 1;
+int trigger_counter_enable = 0;
 int publish_step = 1;
 
 cv::ColorConversionCodes cv_color_conversion_code;
@@ -509,6 +510,7 @@ int main(int argc, char **argv) {
     exit(-1);
   }
   trigger_enable = Params["TriggerEnable"];
+  trigger_counter_enable = Params["TriggerCounterEnable"];
   std::string expect_serial_number = Params["SerialNumber"];
   std::string pub_topic = Params["TopicName"];
   int PixelFormat = Params["PixelFormat"];
@@ -667,9 +669,14 @@ int main(int argc, char **argv) {
   }
 
   // set trigger source
-  nRet = MV_CC_SetEnumValue(handle, "TriggerSource", MV_TRIGGER_SOURCE_LINE0);
+  auto trigger_source = MV_TRIGGER_SOURCE_LINE0;
+  if (trigger_counter_enable == 1) {
+    trigger_source = MV_TRIGGER_SOURCE_COUNTER0;
+    printf("Use COUNTER0 as the trigger source\n");
+  }
+  nRet = MV_CC_SetEnumValue(handle, "TriggerSource", trigger_source);
   if (MV_OK != nRet) {
-    printf("MV_CC_SetTriggerSource fail! nRet [%x]\n", nRet);
+    printf("MV_CC_SetTriggerSource(%d) fail! nRet [%x]\n", trigger_source, nRet);
     return -1;
   }
 
