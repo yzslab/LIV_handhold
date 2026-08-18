@@ -49,11 +49,11 @@ HiK -> OpenCV -> ConversionCode:
 */
 std::vector<cv::ColorConversionCodes> CV_COLOR_CONVERSION_CODE = { 
   static_cast<cv::ColorConversionCodes>(65535), // BGR
-  cv::COLOR_BayerBG2BGR, // RG8
+  cv::COLOR_BayerBG2BGR_EA, // RG8
   static_cast<cv::ColorConversionCodes>(65535), // RG12Packed
   static_cast<cv::ColorConversionCodes>(65535), // GB12Packed
-  cv::COLOR_BayerGR2BGR, // GB8
-  cv::COLOR_BayerRG2BGR // BG8
+  cv::COLOR_BayerGR2BGR_EA, // GB8
+  cv::COLOR_BayerRG2BGR_EA // BG8
 };
 std::string ExposureAutoStr[3] = {"Off", "Once", "Continues"};
 std::string GammaSlectorStr[3] = {"User", "sRGB", "Off"};
