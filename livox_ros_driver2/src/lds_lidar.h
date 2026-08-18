@@ -34,7 +34,6 @@
 #include "lds.h"
 #include "comm/comm.h"
 
-#include "livox_lidar_api.h"
 #include "livox_lidar_def.h"
 
 #include "rapidjson/document.h"
@@ -83,7 +82,6 @@ class LdsLidar final : public Lds {
  private:
   std::string path_;
   LidarSummaryInfo lidar_summary_info_;
-
 
   bool auto_connect_mode_;
   uint32_t whitelist_count_;

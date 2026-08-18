@@ -29,25 +29,14 @@
 
 #include "driver_node.h"
 #include "lds.h"
-#include <unistd.h>
-#include <iostream>
-#include <fcntl.h>
-#include <sys/ipc.h>
-#include <sys/mman.h>
-
-using std::chrono::microseconds;
-using std::chrono::seconds;
-using namespace std;
-
 
 namespace livox_ros {
-typedef struct 
-{
+
+typedef struct {
   int64_t high;
   int64_t low;
-}time_stamp;
-
-
+} time_stamp;
+  
 /** Send pointcloud message Data to ros subscriber or save them in rosbag file */
 typedef enum {
   kOutputToRos = 0,
@@ -84,6 +73,7 @@ using ImuMsg = sensor_msgs::msg::Imu;
 using PointCloud = pcl::PointCloud<pcl::PointXYZI>;
 
 class DriverNode;
+
 class Lddc final {
  public:
 #ifdef BUILDING_ROS1
@@ -110,10 +100,13 @@ class Lddc final {
 
  public:
   Lds *lds_;
-  time_stamp *pointt;
+
  private:
   void PollingLidarPointCloudData(uint8_t index, LidarDevice *lidar);
   void PollingLidarImuData(uint8_t index, LidarDevice *lidar);
+
+  bool EnsureTimestampShare();
+  void UpdateTimestampShare(uint64_t timestamp);
 
   void PublishPointcloud2(LidarDataQueue *queue, uint8_t index);
   void PublishCustomPointcloud(LidarDataQueue *queue, uint8_t index);
@@ -171,6 +164,9 @@ class Lddc final {
 #endif
 
   livox_ros::DriverNode *cur_node_;
+
+  time_stamp *pointt_;
+  int timestamp_fd_;
 };
 
 }  // namespace livox_ros
